@@ -3,7 +3,8 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 
 const commit = process.env.GIT_SHA || execSync("git rev-parse HEAD").toString().trim();
-const version = `${new Date().toISOString().slice(0, 10)}-${commit.slice(0, 7)}`;
+// Releases use their tag. Other builds use the date and commit.
+const version = process.env.APP_VERSION || `${new Date().toISOString().slice(0, 10)}-${commit.slice(0, 7)}`;
 
 rmSync("dist", { recursive: true, force: true });
 cpSync("public", "dist", { recursive: true });

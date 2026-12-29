@@ -1,0 +1,53 @@
+name: Publish a saved version
+
+# Puts the saved copy of a release online and checks the live site. Started by deploy.yml.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    name: Deploy to GitHub Pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Get the saved copy
+        run: |
+          gh release download "$TAG" --pattern site.tar.gz
+          mkdir dist
+          tar -xzf site.tar.gz -C dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          name: site-${{ inputs.tag }}-${{ github.run_attempt }}
+          path: dist
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: site-${{ inputs.tag }}-${{ github.run_attempt }}
+      - name: Check the live site
+        run: node scripts/smoke.js "$URL" "$(node -p 'JSON.parse(fs.readFileSync("dist/version.json")).commit')"
+        env:
+          URL: ${{ steps.deployment.outputs.page_url }}

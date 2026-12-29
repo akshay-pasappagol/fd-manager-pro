@@ -7,6 +7,7 @@ Keep a family's fixed deposit (FD) and recurring deposit (RD) records in one pla
 There is no server or shared database. Each visitor's records are encrypted with their own password and stay in their own browser (PBKDF2 and AES-GCM).
 
 - Sharing the link shares the app, not your records.
+- The app stays unlocked when the page is refreshed. It locks with "Lock app", when the tab is closed, or after 10 minutes without activity.
 - To move records to another device, export a backup and restore it there.
 - A forgotten password cannot be reset, and clearing the browser's site data deletes the records. Export backups regularly.
 - Reminders appear while the app is open. Reminders with the app closed need a push server, which is not included.

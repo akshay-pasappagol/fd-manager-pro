@@ -155,8 +155,6 @@ test("notifications can be enabled and disabled", async ({ page }) => {
   await page.uncheck("#remindersSwitch");
   await expect(page.locator("#banner")).toContainText("Notifications disabled");
   await page.reload();
-  await unlock(page, PASSWORD);
-  await open(page, "settings");
   await expect(page.locator("#remindersSwitch")).not.toBeChecked();
   await page.check("#remindersSwitch");
   await expect(page.locator("#banner")).toContainText("Notifications enabled");
@@ -264,13 +262,53 @@ test("text from records is never run as code", async ({ page }) => {
   expect(await page.evaluate(() => window.hacked)).toBeUndefined();
 });
 
-test("a second tab saving locks the first", async ({ page, context }) => {
+test("a refresh keeps the app unlocked and on the same page", async ({ page, context }) => {
+  await create(page);
+  await addDeposit(page);
+  await page.reload();
+  await expect(page.locator("#page-deposits")).toBeVisible();
+  await expect(page.locator("#depositList")).toContainText("Test Bank");
+  await expect(page.locator("#lockscreen")).toBeHidden();
+  expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toContain(PASSWORD);
+
+  // A new tab still needs the password, and locking survives a refresh
+  const other = await context.newPage();
+  await other.goto("./");
+  await expect(other.locator("#lockscreen")).toBeVisible();
+  await page.click("#lockBtn");
+  await expect(page.locator("#lockscreen")).toBeVisible();
+  await page.reload();
+  await expect(page.locator("#lockscreen")).toBeVisible();
+});
+
+test("a refresh after 10 idle minutes asks for the password", async ({ page }) => {
+  await create(page);
+  await page.evaluate(() => sessionStorage.setItem("fdmpro.active.v1", Date.now() - 11 * 60 * 1000));
+  await page.reload();
+  await expect(page.locator("#lockscreen")).toBeVisible();
+  await unlock(page, PASSWORD);
+  await expect(page.locator("#page-dashboard")).toBeVisible();
+});
+
+test("a second tab saving updates the first, and a new password locks it", async ({ page, context }) => {
   await create(page);
   const other = await context.newPage();
   await other.goto("./");
   await unlock(other, PASSWORD);
   await other.click("#sampleBtn");
+  await expect(page.locator("#statActive")).toHaveText("2");
+
+  await open(other, "settings");
+  await other.click("#changePassword");
+  await answer(other, PASSWORD);
+  await expect(other.locator("#askMessage")).toContainText("at least 8");
+  await answer(other, "a new password");
+  await expect(other.locator("#askMessage")).toContainText("again");
+  await answer(other, "a new password");
   await expect(page.locator("#lockscreen")).toBeVisible();
+  await expect(other.locator("#banner")).toContainText("Password changed");
+  await other.reload();
+  await expect(other.locator("#page-settings")).toBeVisible();
 });
 
 test("an idle session locks itself", async ({ page }) => {
@@ -284,7 +322,7 @@ test("works offline after the first visit", async ({ page, context }) => {
   await create(page);
   await page.evaluate(() => navigator.serviceWorker.ready);
   await context.setOffline(true);
-  await page.reload();
+  await page.click("#lockBtn");
   await unlock(page, PASSWORD);
   await expect(page.locator("#page-dashboard")).toBeVisible();
 });
@@ -304,7 +342,9 @@ test("a new release is offered while unlocked, applied while locked, and keeps r
     await page.evaluate(() => navigator.serviceWorker.ready);
     await deploy(2);
     await page.evaluate(async () => void (await navigator.serviceWorker.getRegistration()).update());
-    await page.click("#updateBtn");
+    await Promise.all([page.waitForEvent("load"), page.click("#updateBtn")]);
+    await expect(page.locator("#depositList")).toContainText("Test Bank");
+    await page.click("#lockBtn");
     await expect(page.locator("#lockscreen")).toBeVisible();
 
     await deploy(3);

@@ -1,7 +1,7 @@
 import {money,fmtDate,days,esc,status,isOpenDeposit,principal,estimate,tenureLabel,progress,accountBalance,todayISO,csvCell,emptyData,normalise} from './calc.js';
-import {derive,b64,un64,newSalt,encryptJSON,decryptJSON} from './vault.js';
+import {derive,b64,un64,newSalt,encryptJSON,decryptJSON,rememberKey,recallKey,forgetKey,hasRememberedKey,markActive,IDLE_LIMIT} from './vault.js';
 
-const $=id=>document.getElementById(id), STORE='fdmpro.enc.v3', SALT='fdmpro.salt.v3', REM='fdmpro.rem.v3', REM_OFF='fdmpro.remindersOff.v1';
+const $=id=>document.getElementById(id), STORE='fdmpro.enc.v3', SALT='fdmpro.salt.v3', REM='fdmpro.rem.v3', REM_OFF='fdmpro.remindersOff.v1', PAGE='fdmpro.page.v1';
 const remindersOn=()=>'Notification'in window&&Notification.permission==='granted'&&!localStorage.getItem(REM_OFF);
 let data=emptyData(),key=null,additions=[],pendingPhoto=null;
 const uid=()=>crypto.randomUUID();
@@ -72,9 +72,35 @@ async function unlock(){
     return fail(err.message?.startsWith('Storage full')?err.message:'Incorrect password or data cannot be decrypted.');
   }finally{$('unlockBtn').disabled=false}
   $('password').value='';$('confirmPassword').value='';
+  await stayUnlocked();
+  showApp();
+}
+function showApp(){
   $('lockscreen').classList.add('hidden');$('app').classList.remove('hidden');
   renderAll();checkReminders();
 }
+/** Keep this tab unlocked across a refresh. If the browser refuses, a refresh asks for the password as before. */
+async function stayUnlocked(){
+  try{await rememberKey(key)}catch(err){forgetKey();console.warn('A refresh will lock the app',err)}
+}
+/** After a refresh, carry on where the tab was. Anything unexpected leads to the lock screen. */
+async function resume(){
+  if(!hasRememberedKey())return;
+  $('lockscreen').classList.add('hidden');
+  try{
+    const remembered=await recallKey();
+    if(!remembered)throw Error('Idle for too long');
+    data=normalise(await decryptJSON(JSON.parse(localStorage.getItem(STORE)),remembered));
+    key=remembered;
+    showApp();
+    const page=sessionStorage.getItem(PAGE);
+    if(page&&$('page-'+page))go(page);
+  }catch{
+    key=null;forgetKey();
+    $('app').classList.add('hidden');$('lockscreen').classList.remove('hidden');
+  }
+}
+function lock(){forgetKey();sessionStorage.removeItem(PAGE);location.reload()}
 $('unlockBtn').onclick=unlock;for(const id of ['password','confirmPassword'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter')unlock()});
 if(localStorage.getItem(SALT)&&localStorage.getItem(STORE)){$('lockTitle').textContent='Welcome back';$('lockHint').textContent='Enter your app password to unlock your encrypted records.';$('confirmWrap').classList.add('hidden');$('unlockBtn').textContent='Unlock'}
 function closeDialog(id){$(id).close()}
@@ -99,7 +125,7 @@ function ask(message,{input=null,value='',ok='Continue',cancel=true}={}){
 }
 const showMessage=message=>{ask(message,{ok:'OK',cancel:false})};
 
-function go(page){document.querySelectorAll('main>section').forEach(s=>s.classList.add('hidden'));$('page-'+page).classList.remove('hidden');document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));if(page==='reports')renderReports();if(page==='accounts')renderAccounts()}
+function go(page){sessionStorage.setItem(PAGE,page);document.querySelectorAll('main>section').forEach(s=>s.classList.add('hidden'));$('page-'+page).classList.remove('hidden');document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));if(page==='reports')renderReports();if(page==='accounts')renderAccounts()}
 $('nav').onclick=e=>{let b=e.target.closest('[data-page]');if(b)go(b.dataset.page)};
 function memberOptions(sel){return data.members.map(m=>`<option value="${esc(m.id)}" ${m.id===sel?'selected':''}>${esc(m.name)}</option>`).join('')}
 function accountOptions(sel,excludeId){return data.accounts.filter(a=>a.id!==excludeId).map(a=>`<option value="${esc(a.id)}" ${a.id===sel?'selected':''}>${esc(accountLabel(a))}</option>`).join('')}
@@ -640,6 +666,7 @@ async function replaceVault(newData,newKey,salt){
   [data,key]=[newData,newKey];
   try{await persist();localStorage.setItem(SALT,salt)}
   catch(err){[data,key]=old;await persist();throw err}
+  await stayUnlocked();
 }
 
 let installPromptEvent=null;
@@ -748,7 +775,7 @@ function checkReminders(){
   });
   localStorage.setItem(REM,JSON.stringify(sent));
 }
-$('lockBtn').onclick=()=>location.reload();
+$('lockBtn').onclick=lock;
 $('changePassword').onclick=async()=>{
   const old=await ask('Enter current password',{input:'password'});
   if(!old)return;
@@ -794,10 +821,12 @@ document.addEventListener('click',e=>{
 
 // Lock after 10 minutes without activity. Checked by the clock, because timers pause while a phone sleeps.
 let lastActive=Date.now();
-const lockIfIdle=()=>{if(key&&Date.now()-lastActive>10*60*1000)location.reload()};
-for(const type of ['pointerdown','keydown','input'])document.addEventListener(type,()=>{lockIfIdle();lastActive=Date.now()},true);
+const lockIfIdle=()=>{if(key&&Date.now()-lastActive>IDLE_LIMIT)lock()};
+for(const type of ['pointerdown','keydown','input'])document.addEventListener(type,()=>{if(!key)return;if(Date.now()-lastActive>IDLE_LIMIT)return lock();lastActive=Date.now();markActive()},true);
 document.addEventListener('visibilitychange',lockIfIdle);
 setInterval(lockIfIdle,15000);
 
-// Another tab saved newer records. Lock this one so it cannot overwrite them.
+// Another tab saved newer records. Load them, so this tab cannot overwrite them. A changed password locks it.
 window.addEventListener('storage',e=>{if(key&&(e.key===STORE||e.key===null))location.reload()});
+
+resume();

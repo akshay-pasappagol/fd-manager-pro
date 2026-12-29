@@ -43,6 +43,6 @@ npm start
 2. Merging to `main` runs them again, then deploys to GitHub Pages. A failed check stops the deployment.
 3. The live site is then checked: it must serve the new commit and every file.
 
-**Roll back:** open Actions → Deploy → Run workflow, and enter an earlier commit.
+**Roll back:** open Actions → Check and deploy → Run workflow, and enter an earlier commit.
 
 **Take it down:** open Settings → Pages → the "…" menu → Unpublish site. Ask people to export a backup first.

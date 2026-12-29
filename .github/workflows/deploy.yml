@@ -10,6 +10,8 @@ on:
       tag:
         description: Version, such as v1.2.0. A new one is released; an older one is put back online.
         required: true
+      commit:
+        description: Commit to release as a new version. Leave empty for the newest on main.
       archive_only:
         description: Only save a copy, without putting it online
         type: boolean
@@ -57,6 +59,7 @@ jobs:
           tee -a "$GITHUB_OUTPUT" < plan.txt
         env:
           TAG: ${{ inputs.tag }}
+          COMMIT: ${{ inputs.commit }}
           GH_TOKEN: ${{ github.token }}
 
   # A saved version already passed these. Running them again could block going back to it.

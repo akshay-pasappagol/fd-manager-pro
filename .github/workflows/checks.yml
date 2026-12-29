@@ -1,7 +1,7 @@
 name: Checks
 
+# Always started by deploy.yml. The security scan only compares results that come from the same workflow.
 on:
-  pull_request:
   workflow_call:
     inputs:
       ref:

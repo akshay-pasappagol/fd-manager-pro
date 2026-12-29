@@ -1,10 +1,29 @@
-import {money,fmtDate,days,esc,status,isOpenDeposit,principal,estimate,tenureLabel,accountBalance,todayISO,csvCell,emptyData,normalise} from './calc.js';
+import {money,fmtDate,days,esc,status,isOpenDeposit,principal,estimate,tenureLabel,progress,accountBalance,todayISO,csvCell,emptyData,normalise} from './calc.js';
 import {derive,b64,un64,newSalt,encryptJSON,decryptJSON} from './vault.js';
 
-const $=id=>document.getElementById(id), STORE='fdmpro.enc.v3', SALT='fdmpro.salt.v3', REM='fdmpro.rem.v3';
+const $=id=>document.getElementById(id), STORE='fdmpro.enc.v3', SALT='fdmpro.salt.v3', REM='fdmpro.rem.v3', REM_OFF='fdmpro.remindersOff.v1';
+const remindersOn=()=>'Notification'in window&&Notification.permission==='granted'&&!localStorage.getItem(REM_OFF);
 let data=emptyData(),key=null,additions=[],pendingPhoto=null;
 const uid=()=>crypto.randomUUID();
-function toast(s){$('toast').textContent=s;$('toast').classList.remove('hidden');setTimeout(()=>$('toast').classList.add('hidden'),2800)}
+const icon=name=>`<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const BANNER_ICONS={created:'check',updated:'pencil',deleted:'trash',enabled:'bell',disabled:'off',done:'check'};
+let bannerTimer;
+/** Show the result of an action. The kind sets the colour and icon. */
+function banner(kind,title,detail=''){
+  const el=$('banner');
+  el.className='banner';void el.offsetWidth; // restart the animation when banners follow each other
+  el.innerHTML=`<span class="bannericon">${icon(BANNER_ICONS[kind])}</span><div><b>${esc(title)}</b>${detail?`<div>${esc(detail)}</div>`:''}</div><button type="button" data-hide-banner aria-label="Dismiss">${icon('x')}</button>`;
+  el.className='banner show '+kind;
+  clearTimeout(bannerTimer);bannerTimer=setTimeout(hideBanner,5000);
+}
+function hideBanner(){$('banner').classList.remove('show')}
+/** Open a dialog headed in the colour of what it does: create, read, update or remove. */
+function openDialog(id,mode){$(id).dataset.mode=mode;$(id).showModal()}
+/** A round badge with initials, always the same colour for the same name. */
+function avatar(name){
+  const words=String(name||'?').trim().split(/\s+/),letters=words.slice(0,2).map(w=>[...w][0]).join('').toUpperCase();
+  return `<span class="avatar a${[...String(name)].reduce((n,c)=>n+c.codePointAt(0),0)%6}" aria-hidden="true">${esc(letters)}</span>`;
+}
 function memberName(id){return data.members.find(m=>m.id===id)?.name||'Unknown'}
 function accountLabel(a){return `${a.accountNo} · ${a.bank} (${memberName(a.holder)})`}
 function accountById(id){return data.accounts.find(a=>a.id===id)}
@@ -23,8 +42,8 @@ async function persist(){
   }
 }
 /** Save, then redraw. If saving fails, reload the last saved records so the screen never shows unsaved data. */
-async function saveAndRender(message){
-  try{await persist();if(message)toast(message)}
+async function saveAndRender(kind,title,detail){
+  try{await persist();banner(kind,title,detail)}
   catch(err){await reloadSaved();showMessage(err.message)}
   renderAll();
 }
@@ -54,7 +73,6 @@ async function unlock(){
   }finally{$('unlockBtn').disabled=false}
   $('password').value='';$('confirmPassword').value='';
   $('lockscreen').classList.add('hidden');$('app').classList.remove('hidden');
-  $('todayLabel').textContent=new Date().toLocaleDateString('en-IN',{dateStyle:'medium'});
   renderAll();checkReminders();
 }
 $('unlockBtn').onclick=unlock;for(const id of ['password','confirmPassword'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter')unlock()});
@@ -64,6 +82,7 @@ function closeDialog(id){$(id).close()}
 /** Ask a question in a dialog. Resolves to the typed text (or true), or null if cancelled. Passwords stay hidden, unlike with prompt(). */
 let finishAsk=null;
 function ask(message,{input=null,value='',ok='Continue',cancel=true}={}){
+  $('askDialog').dataset.mode=ok.startsWith('Delete')?'remove':'';
   const dialog=$('askDialog'),field=$('askInput');
   finishAsk?.(null);
   $('askMessage').textContent=message;$('askOk').textContent=ok;
@@ -89,25 +108,29 @@ function renderAll(){renderDashboard();renderDeposits();renderFamily();renderDoc
 function card(x){
   let d=days(x.maturity),s=status(x),own=memberName(x.owner);
   let acc=x.accountId?accountById(x.accountId):null;
-  let photoBtn=x.receiptPhoto?`<button class="secondary small" data-action="viewPhoto" data-id="${esc(x.id)}">View receipt</button>`:'';
-  let breakBtn=isOpenDeposit(x)?`<button class="secondary small" data-action="openBreak" data-id="${esc(x.id)}">Break</button>`:'';
-  let transferBtn=isOpenDeposit(x)?`<button class="secondary small" data-action="openTransfer" data-id="${esc(x.id)}">Transfer</button>`:'';
-  return `<article class="item"><div class="itemhead"><div><h3>${esc(x.bank)} · ${esc(x.type)}</h3><div class="muted">${esc(x.scheme||'Deposit')} · ${esc(own)}</div></div><span class="pill ${s==='Matured'||s==='Broken'?'bad':s==='Maturing soon'?'warn':''}">${s}</span></div><div class="amount">${money(principal(x))}</div><div class="muted" style="font-size:11px">Amount kept</div><div class="details">
+  let photoBtn=x.receiptPhoto?`<button class="small soft-read" data-action="viewPhoto" data-id="${esc(x.id)}">View receipt</button>`:'';
+  let breakBtn=isOpenDeposit(x)?`<button class="small soft-warn" data-action="openBreak" data-id="${esc(x.id)}">Break</button>`:'';
+  let transferBtn=isOpenDeposit(x)?`<button class="small soft-enable" data-action="openTransfer" data-id="${esc(x.id)}">Transfer</button>`:'';
+  return `<article class="item status-${s.toLowerCase().replace(' ','-')}"><div class="itemhead">${avatar(x.bank)}<div class="grow"><h3>${esc(x.bank)} · ${esc(x.type)}</h3><div class="muted">${esc(x.scheme||'Deposit')} · ${esc(own)}</div></div><span class="pill ${s==='Matured'||s==='Broken'?'bad':s==='Maturing soon'?'warn':''}">${s}</span></div><div class="amount">${money(principal(x))}</div><div class="muted" style="font-size:11px">Amount kept</div>${s==='Broken'?'':`<div class="progress" role="img" aria-label="${progress(x)}% of the term completed"><span style="width:${progress(x)}%"></span></div><div class="muted progresslabel">${progress(x)}% of the term completed</div>`}<div class="details">
 <div><small>Opened</small><b>${fmtDate(x.opened)}</b></div><div><small>Maturity</small><b>${fmtDate(x.maturity)}</b></div>
 <div><small>Interest rate</small><b>${Number(x.rate).toFixed(2)}% p.a.</b></div><div><small>Expected maturity</small><b>${x.maturityValue?money(x.maturityValue):money(estimate(x))+'*'}</b></div>
 <div><small>Receipt no.</small><b>${esc(x.receiptNo||x.receipt||'—')}</b></div><div><small>Account no.</small><b>${esc(x.accountNo||'—')}</b></div>
 <div><small>Linked account</small><b>${acc?esc(acc.accountNo+' · '+acc.bank):'—'}</b></div>
 <div><small>Days remaining</small><b>${s==='Broken'?'—':(d<0?Math.abs(d)+' days ago':d===0?'Today':d+' days')}</b></div>
-</div><div class="actions"><button class="secondary small" data-action="editDeposit" data-id="${esc(x.id)}">Edit</button><button class="secondary small" data-action="details" data-id="${esc(x.id)}">Details</button>${photoBtn}${breakBtn}${transferBtn}<button class="danger small" data-action="removeDeposit" data-id="${esc(x.id)}">Delete</button></div></article>`;
+</div><div class="actions"><button class="small soft-update" data-action="editDeposit" data-id="${esc(x.id)}">Edit</button><button class="small soft-read" data-action="details" data-id="${esc(x.id)}">Details</button>${photoBtn}${breakBtn}${transferBtn}<button class="small soft-remove" data-action="removeDeposit" data-id="${esc(x.id)}">Delete</button></div></article>`;
 }
 
 function renderDashboard(){
   // All non-broken FDs count (transfer only moves account, does not close the FD)
   let ds=data.deposits.filter(isOpenDeposit);
   $('samplePanel').classList.toggle('hidden',data.deposits.length+data.accounts.length>0);
+  const now=new Date(),hour=now.getHours(),soon=ds.filter(x=>days(x.maturity)>=0&&days(x.maturity)<=30).length;
+  $('todayLabel').textContent=now.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  $('greeting').textContent=hour<12?'Good morning':hour<17?'Good afternoon':'Good evening';
+  $('heroSummary').textContent=!ds.length?'Add your first deposit to start tracking it.':soon?`${soon} deposit${soon===1?' matures':'s mature'} in the next 30 days.`:'Nothing matures in the next 30 days.';
   $('statPrincipal').textContent=money(ds.reduce((a,x)=>a+principal(x),0));
   $('statActive').textContent=ds.filter(x=>days(x.maturity)>30).length;
-  $('statSoon').textContent=ds.filter(x=>days(x.maturity)>=0&&days(x.maturity)<=30).length;
+  $('statSoon').textContent=soon;
   $('statMatured').textContent=ds.filter(x=>days(x.maturity)<0).length;
   $('statAccBalance').textContent=money(data.accounts.reduce((s,a)=>s+accountBalance(a),0));
   $('statEstMaturity').textContent=money(ds.reduce((a,x)=>a+(Number(x.maturityValue)||estimate(x)),0));
@@ -145,11 +168,11 @@ function renderDashboard(){
           <div style="text-align:right;font-weight:700">${money(principal(d))}</div>
         </div>`;
       }).join(''):'<div class="muted" style="font-size:12px;margin-top:6px">No FD/RD linked yet.</div>';
-      return `<article class="item"><div class="itemhead"><div><h3>${esc(a.accountNo)}</h3><div class="muted">${esc(a.bank)} · ${esc(memberName(a.holder))}</div></div><span class="pill">Balance</span></div>
+      return `<article class="item"><div class="itemhead">${avatar(a.bank)}<div class="grow"><h3>${esc(a.accountNo)}</h3><div class="muted">${esc(a.bank)} · ${esc(memberName(a.holder))}</div></div><span class="pill">Balance</span></div>
         <div class="amount">${money(bal)}</div>
         <div class="muted" style="font-size:11px">Running balance · ${activeLinked.length} active deposit(s)</div>
         ${fdRows}
-        <div class="actions"><button class="secondary small" data-action="viewAccount" data-id="${esc(a.id)}">Full history</button></div>
+        <div class="actions"><button class="small soft-read" data-action="viewAccount" data-id="${esc(a.id)}">Full history</button></div>
       </article>`;
     }).join('');
   }
@@ -171,11 +194,11 @@ function renderAccounts(){
     let bal=accountBalance(a);
     let linked=accountPrincipalLinked(a.id);
     let histCount=(a.history||[]).length;
-    return `<article class="item"><div class="itemhead"><div><h3>${esc(a.accountNo)}</h3><div class="muted">${esc(a.bank)} · ${esc(memberName(a.holder))}</div></div><span class="pill">Account</span></div>
+    return `<article class="item"><div class="itemhead">${avatar(a.bank)}<div class="grow"><h3>${esc(a.accountNo)}</h3><div class="muted">${esc(a.bank)} · ${esc(memberName(a.holder))}</div></div><span class="pill">Account</span></div>
 <div class="amount">${money(bal)}</div><div class="muted" style="font-size:11px">Running balance (seed + history)</div>
 <div class="details"><div><small>Linked active principal</small><b>${money(linked)}</b></div><div><small>History entries</small><b>${histCount}</b></div></div>
 ${a.notes?`<p class="muted" style="font-size:12px">${esc(a.notes)}</p>`:''}
-<div class="actions"><button class="secondary small" data-action="viewAccount" data-id="${esc(a.id)}">View / history</button><button class="secondary small" data-action="editAccount" data-id="${esc(a.id)}">Edit</button><button class="danger small" data-action="deleteAccount" data-id="${esc(a.id)}">Delete</button></div></article>`;
+<div class="actions"><button class="small soft-read" data-action="viewAccount" data-id="${esc(a.id)}">View / history</button><button class="small soft-update" data-action="editAccount" data-id="${esc(a.id)}">Edit</button><button class="small soft-remove" data-action="deleteAccount" data-id="${esc(a.id)}">Delete</button></div></article>`;
   }).join(''):'<div class="empty">No accounts yet. Add a bank account to link FDs and track balances.</div>';
   let bf=$('accBankFilter')?.value;
   if($('accBankFilter')){$('accBankFilter').innerHTML='<option value="">All banks</option>'+[...new Set(data.accounts.map(a=>a.bank))].map(b=>`<option>${esc(b)}</option>`).join('');$('accBankFilter').value=bf||'';}
@@ -200,7 +223,7 @@ ${hist.length?hist.map(h=>`<div class="history-row"><b>${esc(h.type)}</b> · ${m
 <h3 style="margin:16px 0 8px;font-size:15px">Linked FD / RD</h3>
 ${linkedDeps.length?`<div class="tablewrap"><table><tr><th>Type</th><th>Bank</th><th>Principal</th><th>Status</th><th>Maturity</th></tr>${linkedDeps.map(d=>`<tr><td>${d.type}</td><td>${esc(d.bank)}</td><td>${money(principal(d))}</td><td>${status(d)}</td><td>${fmtDate(d.maturity)}</td></tr>`).join('')}</table></div>`:'<p class="muted">No deposits linked to this account.</p>'}
 `;
-  $('accountDetailDialog').showModal();
+  openDialog('accountDetailDialog','read');
 }
 
 function renderDeposits(){
@@ -219,13 +242,14 @@ function renderDeposits(){
   if($('depAccount')){$('depAccount').innerHTML='<option value="">All accounts</option>'+accountOptions('');$('depAccount').value=ac||'';}
 }
 
-function renderFamily(){$('familyList').innerHTML=data.members.map(m=>{let count=data.deposits.filter(x=>x.owner===m.id).length;return `<article class="item"><h3>${esc(m.name)}</h3><p class="muted">${esc(m.relation||'Family member')}</p><div class="amount">${count} deposits</div><div class="actions"><button class="secondary small" data-action="renameMember" data-id="${esc(m.id)}">Edit</button>${m.id!=='self'?`<button class="danger small" data-action="deleteMember" data-id="${esc(m.id)}">Delete</button>`:''}</div></article>`}).join('')}
-function renderDocs(){$('documentList').innerHTML=data.documents.length?data.documents.map(d=>`<article class="item"><h3>${esc(d.title)}</h3><span class="pill">${esc(d.category)}</span><p class="muted">${esc(memberName(d.owner)||'Unassigned')}</p><div><small class="muted">Reference: </small>${esc(d.ref||'—')}</div><p>${esc(d.notes||'')}</p><div class="actions"><button class="danger small" data-action="deleteDoc" data-id="${esc(d.id)}">Delete</button></div></article>`).join(''):'<div class="empty">No document records added.</div>'}
+function renderFamily(){$('familyList').innerHTML=data.members.map(m=>{let count=data.deposits.filter(x=>x.owner===m.id).length;return `<article class="item"><div class="itemhead">${avatar(m.name)}<div class="grow"><h3>${esc(m.name)}</h3><div class="muted">${esc(m.relation||'Family member')}</div></div></div><div class="amount">${count} deposits</div><div class="actions"><button class="small soft-update" data-action="renameMember" data-id="${esc(m.id)}">Edit</button>${m.id!=='self'?`<button class="small soft-remove" data-action="deleteMember" data-id="${esc(m.id)}">Delete</button>`:''}</div></article>`}).join('')}
+function renderDocs(){$('documentList').innerHTML=data.documents.length?data.documents.map(d=>`<article class="item"><h3>${esc(d.title)}</h3><span class="pill">${esc(d.category)}</span><p class="muted">${esc(memberName(d.owner)||'Unassigned')}</p><div><small class="muted">Reference: </small>${esc(d.ref||'—')}</div><p>${esc(d.notes||'')}</p><div class="actions"><button class="small soft-remove" data-action="deleteDoc" data-id="${esc(d.id)}">Delete</button></div></article>`).join(''):'<div class="empty">No document records added.</div>'}
 function renderReports(){
   let ds=data.deposits.filter(isOpenDeposit),groups={};
   ds.forEach(x=>groups[x.bank]=(groups[x.bank]||0)+principal(x));
+  const total=ds.reduce((a,x)=>a+principal(x),0)||1;
   $('reportSummary').innerHTML=[['Total deposits',ds.length],['Total principal',money(ds.reduce((a,x)=>a+principal(x),0))],['Total estimated maturity',money(ds.reduce((a,x)=>a+(Number(x.maturityValue)||estimate(x)),0))],['Maturing within 30 days',ds.filter(x=>days(x.maturity)>=0&&days(x.maturity)<=30).length]].map(([k,v])=>`<div class="stat"><small>${k}</small><strong style="font-size:18px">${v}</strong></div>`).join('');
-  $('bankReport').innerHTML=Object.keys(groups).length?`<table><tr><th>Bank</th><th>Records</th><th>Principal</th></tr>${Object.entries(groups).map(([b,v])=>`<tr><td>${esc(b)}</td><td>${ds.filter(x=>x.bank===b).length}</td><td>${money(v)}</td></tr>`).join('')}</table>`:'No records';
+  $('bankReport').innerHTML=Object.keys(groups).length?`<table><tr><th>Bank</th><th>Records</th><th>Principal</th><th>Share</th></tr>${Object.entries(groups).sort((p,q)=>q[1]-p[1]).map(([b,v])=>`<tr><td>${esc(b)}</td><td>${ds.filter(x=>x.bank===b).length}</td><td>${money(v)}</td><td><div class="progress"><span style="width:${Math.round(v/total*100)}%"></span></div>${Math.round(v/total*100)}%</td></tr>`).join('')}</table>`:'No records';
   $('maturityReport').innerHTML=ds.length?`<table><tr><th>Bank</th><th>Owner</th><th>Type</th><th>Maturity</th><th>Principal</th><th>Status</th></tr>${[...ds].sort((a,b)=>a.maturity.localeCompare(b.maturity)).map(x=>`<tr><td>${esc(x.bank)}</td><td>${esc(memberName(x.owner))}</td><td>${x.type}</td><td>${fmtDate(x.maturity)}</td><td>${money(principal(x))}</td><td>${status(x)}</td></tr>`).join('')}</table>`:'No records';
 }
 function log(action,detail){data.activity.push({id:uid(),action,detail,date:todayISO()});if(data.activity.length>120)data.activity=data.activity.slice(-120)}
@@ -254,7 +278,7 @@ function viewAllHistory(){
     ${h.amount!==null?`<div><b>${h.amount>=0?'+':'−'}${money(Math.abs(h.amount))}</b></div>`:''}
     <div style="white-space:pre-wrap">${esc(h.detail||'—')}</div></div>`).join('')}`:
     '<div class="empty">No history entries found.</div>';
-  $('allHistoryDialog').showModal();
+  openDialog('allHistoryDialog','read');
 }
 
 /** Returns the key for a password, or throws if it does not open the stored records. */
@@ -272,7 +296,7 @@ $('clearAllHistoryBtn').onclick=async()=>{
   const typed=await ask('This will permanently delete EVERY FD/RD, bank account, family profile, document record, transaction, activity log and history entry. Your app password will remain unchanged.\n\nType DELETE ALL to continue:',{input:'text',ok:'Delete everything'});
   if(typed!=='DELETE ALL')return;
   data=emptyData();localStorage.removeItem(REM);
-  await saveAndRender('All app records and history have been permanently deleted.');
+  await saveAndRender('deleted','All data deleted','Your app password stays the same.');
   go('dashboard');
 };
 
@@ -316,7 +340,7 @@ function updateEstimate(){
   const interest=mv-principal(x);
   $('estimate').innerHTML=`${money(mv)}<div style="font-size:12px;font-weight:500;color:var(--muted);margin-top:4px">Tenure: ${esc(tenure)} · Interest ≈ ${money(interest)} · on amount kept ${money(principal(x))} @ ${Number(x.rate).toFixed(2)}%</div>`;
 }
-function openDeposit(){resetDeposit();$('depositDialog').showModal()}
+function openDeposit(){resetDeposit();openDialog('depositDialog','create')}
 function editDeposit(id){
   let x=data.deposits.find(v=>v.id===id);if(!x)return;
   resetDeposit();$('depFormTitle').textContent='Edit deposit';$('depId').value=x.id;
@@ -337,24 +361,28 @@ function editDeposit(id){
   additions=structuredClone(x.additions||[]);drawAdditions();updateType();updateEstimate();
   pendingPhoto=x.receiptPhoto||null;
   if(pendingPhoto){$('photoPreview').src=pendingPhoto;$('photoPreview').classList.remove('hidden');$('clearPhoto').classList.remove('hidden')}
-  $('depositDialog').showModal();
+  openDialog('depositDialog','update');
 }
 function details(id){
-  let x=data.deposits.find(v=>v.id===id);if(!x)return;
-  let acc=x.accountId?accountById(x.accountId):null;
-  let extra='';
-  if(x.breakInfo)extra+=`\nBroken on: ${fmtDate(x.breakInfo.date)}\nBreak amount: ${money(x.breakInfo.amount)}\nReason: ${x.breakInfo.reason}\nBreak notes: ${x.breakInfo.notes||'—'}`;
-  if(x.transferInfo)extra+=`\nTransferred on: ${fmtDate(x.transferInfo.date)}\nFrom account: ${x.transferInfo.fromAccountNo||'—'}\nTo account: ${x.transferInfo.toAccountNo||'—'}\nTransfer amount: ${money(x.transferInfo.amount)}\nNotes: ${x.transferInfo.notes||'—'}`;
-  showMessage(`${x.bank} ${x.type}\nOwner: ${memberName(x.owner)}\nScheme: ${x.scheme||'—'}\nReceipt no.: ${x.receiptNo||x.receipt||'—'}\nAccount no.: ${x.accountNo||'—'}\nLinked account: ${acc?accountLabel(acc):'—'}\nOpening: ${fmtDate(x.opened)}\nMaturity: ${fmtDate(x.maturity)}\nTenure: ${tenureLabel(x)}\nRate: ${x.rate}% p.a.\nAmount kept: ${money(principal(x))}\nCalculated maturity: ${money(estimate(x))}\nBank maturity value: ${x.maturityValue?money(x.maturityValue):'Not entered'}\nStatus: ${status(x)}\nNotes: ${x.notes||'—'}${extra}`);
+  const x=data.deposits.find(v=>v.id===id);if(!x)return;
+  const acc=x.accountId?accountById(x.accountId):null,b=x.breakInfo,t=x.transferInfo;
+  const facts=[['Status',status(x)],['Owner',memberName(x.owner)],['Scheme',x.scheme],['Receipt no.',x.receiptNo||x.receipt],['Account no.',x.accountNo],['Linked account',acc&&accountLabel(acc)],
+    ['Opening',fmtDate(x.opened)],['Maturity',fmtDate(x.maturity)],['Tenure',tenureLabel(x)],['Rate',`${x.rate}% p.a.`],['Interest / payout',x.payout],['Amount kept',money(principal(x))],
+    ['Calculated maturity',money(estimate(x))],['Bank maturity value',x.maturityValue?money(x.maturityValue):'Not entered'],['Notes',x.notes]];
+  if(b)facts.push(['Broken on',fmtDate(b.date)],['Break amount',money(b.amount)],['Reason',b.reason],['Break notes',b.notes]);
+  if(t)facts.push(['Transferred on',fmtDate(t.date)],['From account',t.fromAccountNo],['To account',t.toAccountNo],['Transfer amount',money(t.amount)],['Transfer notes',t.notes]);
+  $('depDetailTitle').textContent=`${x.bank} · ${x.type}`;
+  $('depDetailBody').innerHTML=facts.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v||'—')}</dd></div>`).join('');
+  openDialog('depositDetailDialog','read');
 }
-function viewPhoto(id){const x=data.deposits.find(v=>v.id===id);if(!x?.receiptPhoto)return;$('photoFull').src=x.receiptPhoto;$('photoDialog').showModal()}
+function viewPhoto(id){const x=data.deposits.find(v=>v.id===id);if(!x?.receiptPhoto)return;$('photoFull').src=x.receiptPhoto;openDialog('photoDialog','read')}
 async function removeDeposit(id){
   const x=data.deposits.find(v=>v.id===id);
   if(!x||!await ask('Delete this deposit record?',{ok:'Delete'}))return;
   // An open deposit was added to its account, so take it out again. Breaking one already did that.
   if(x.accountId&&isOpenDeposit(x))pushHistory(x.accountId,'FD deleted',-principal(x),`Deleted ${x.bank} ${x.type} · Receipt ${x.receiptNo||'—'}`,x.id);
   data.deposits=data.deposits.filter(v=>v.id!==id);log('Deleted deposit',x.bank);
-  await saveAndRender('Deposit deleted');
+  await saveAndRender('deleted','Deposit deleted',`${x.bank} ${x.type} · ${money(principal(x))}`);
 }
 
 $('depForm').onsubmit=async e=>{
@@ -397,7 +425,7 @@ $('depForm').onsubmit=async e=>{
     closeDialog('depositDialog');
     renderAll();
     checkReminders();
-    toast('Deposit saved');
+    banner(prev?'updated':'created',prev?'Deposit updated':'Deposit added',`${x.bank} ${x.type} · ${money(newPrin)}`);
   }catch(err){
     console.error(err);
     await reloadSaved();renderAll();
@@ -458,7 +486,7 @@ function openAccount(){
   $('accountForm').reset();$('accId').value='';$('accFormTitle').textContent='Add account';
   $('accHolder').innerHTML=memberOptions(data.members[0]?.id);
   $('accSeed').value='0';
-  $('accountDialog').showModal();
+  openDialog('accountDialog','create');
 }
 function editAccount(id){
   let a=accountById(id);if(!a)return;
@@ -466,7 +494,7 @@ function editAccount(id){
   $('accNumber').value=a.accountNo;$('accBank').value=a.bank;
   $('accHolder').innerHTML=memberOptions(a.holder);
   $('accSeed').value=a.seedBalance||0;$('accNotes').value=a.notes||'';
-  $('accountDialog').showModal();
+  openDialog('accountDialog','update');
 }
 $('addAccountBtn').onclick=openAccount;
 $('accountForm').onsubmit=async e=>{
@@ -488,7 +516,7 @@ $('accountForm').onsubmit=async e=>{
     await persist();
     closeDialog('accountDialog');
     renderAll();
-    toast('Account saved');
+    banner(i>=0?'updated':'created',i>=0?'Account updated':'Account added',`${obj.accountNo} · ${obj.bank}`);
   }catch(err){
     console.error(err);
     await reloadSaved();renderAll();
@@ -499,7 +527,7 @@ async function deleteAccount(id){
   if(data.deposits.some(d=>d.accountId===id)){showMessage('Unlink or reassign deposits linked to this account first.');return}
   if(!await ask('Delete this account and its history?',{ok:'Delete'}))return;
   data.accounts=data.accounts.filter(a=>a.id!==id);
-  await saveAndRender('Account deleted');
+  await saveAndRender('deleted','Account deleted');
 }
 
 // Break FD
@@ -509,7 +537,7 @@ function openBreak(id){
   $('breakDate').value=todayISO();
   $('breakAmount').value=principal(x);
   $('breakReason').value='';$('breakNotes').value='';
-  $('breakDialog').showModal();
+  openDialog('breakDialog','remove');
 }
 $('breakForm').onsubmit=async e=>{
   e.preventDefault();
@@ -526,7 +554,7 @@ $('breakForm').onsubmit=async e=>{
     pushHistory(x.accountId,'FD broken / withdrawn',-amt,`Broke ${x.bank} ${x.type} · Receipt ${x.receiptNo||'—'} · Reason: ${reason}`,x.id);
   }
   log('Broke deposit',`${x.bank} ${x.type} · ${money(amt)}`);
-  closeDialog('breakDialog');await saveAndRender('Deposit marked as broken');
+  closeDialog('breakDialog');await saveAndRender('disabled','Deposit broken',`${x.bank} ${x.type} · ${money(amt)} received`);
 };
 
 // Transfer FD
@@ -539,7 +567,7 @@ function openTransfer(id){
   $('transferNotes').value='';
   $('transferToAccount').innerHTML=accountOptions('',x.accountId);
   if(!$('transferToAccount').options.length){showMessage('Add another account to transfer to.');return}
-  $('transferDialog').showModal();
+  openDialog('transferDialog','update');
 }
 $('transferForm').onsubmit=async e=>{
   e.preventDefault();
@@ -571,7 +599,7 @@ $('transferForm').onsubmit=async e=>{
     await persist();
     closeDialog('transferDialog');
     renderAll();
-    toast('Deposit transferred — still counted in totals');
+    banner('updated','Deposit transferred',`Now linked to ${toAcc.accountNo}. It still counts in your totals.`);
   }catch(err){
     console.error(err);
     await reloadSaved();renderAll();
@@ -579,15 +607,15 @@ $('transferForm').onsubmit=async e=>{
   }
 };
 
-$('addMember').onclick=()=>{$('memberForm').reset();$('memberDialog').showModal()};
-$('memberForm').onsubmit=async e=>{e.preventDefault();data.members.push({id:uid(),name:$('memberName').value.trim(),relation:$('memberRelation').value.trim()});log('Added family member',$('memberName').value);closeDialog('memberDialog');await saveAndRender('Family member added')};
-async function renameMember(id){const m=data.members.find(x=>x.id===id),n=await ask('Family member name',{input:'text',value:m.name,ok:'Save'});if(n?.trim()){m.name=n.trim();await saveAndRender('Name saved')}}
-async function deleteMember(id){if(data.deposits.some(x=>x.owner===id)||data.documents.some(x=>x.owner===id)||data.accounts.some(x=>x.holder===id)){showMessage('Reassign or delete this member’s linked records/accounts first.');return}if(await ask('Delete family member?',{ok:'Delete'})){data.members=data.members.filter(x=>x.id!==id);await saveAndRender('Family member deleted')}}
-$('addDocument').onclick=()=>{$('docForm').reset();$('docOwner').innerHTML='<option value="">Unassigned</option>'+memberOptions('');$('docDialog').showModal()};
-$('docForm').onsubmit=async e=>{e.preventDefault();data.documents.push({id:uid(),title:$('docTitle').value,category:$('docCategory').value,owner:$('docOwner').value,ref:$('docRef').value,notes:$('docNotes').value});log('Added document record',$('docTitle').value);closeDialog('docDialog');await saveAndRender('Document record saved')};
-async function deleteDoc(id){if(await ask('Delete document record?',{ok:'Delete'})){data.documents=data.documents.filter(x=>x.id!==id);await saveAndRender('Document record deleted')}}
+$('addMember').onclick=()=>{$('memberForm').reset();openDialog('memberDialog','create')};
+$('memberForm').onsubmit=async e=>{e.preventDefault();data.members.push({id:uid(),name:$('memberName').value.trim(),relation:$('memberRelation').value.trim()});log('Added family member',$('memberName').value);closeDialog('memberDialog');await saveAndRender('created','Family member added',$('memberName').value)};
+async function renameMember(id){const m=data.members.find(x=>x.id===id),n=await ask('Family member name',{input:'text',value:m.name,ok:'Save'});if(n?.trim()){m.name=n.trim();await saveAndRender('updated','Family member updated',m.name)}}
+async function deleteMember(id){if(data.deposits.some(x=>x.owner===id)||data.documents.some(x=>x.owner===id)||data.accounts.some(x=>x.holder===id)){showMessage('Reassign or delete this member’s linked records/accounts first.');return}if(await ask('Delete family member?',{ok:'Delete'})){data.members=data.members.filter(x=>x.id!==id);await saveAndRender('deleted','Family member deleted')}}
+$('addDocument').onclick=()=>{$('docForm').reset();$('docOwner').innerHTML='<option value="">Unassigned</option>'+memberOptions('');openDialog('docDialog','create')};
+$('docForm').onsubmit=async e=>{e.preventDefault();data.documents.push({id:uid(),title:$('docTitle').value,category:$('docCategory').value,owner:$('docOwner').value,ref:$('docRef').value,notes:$('docNotes').value});log('Added document record',$('docTitle').value);closeDialog('docDialog');await saveAndRender('created','Document record added',$('docTitle').value)};
+async function deleteDoc(id){if(await ask('Delete document record?',{ok:'Delete'})){data.documents=data.documents.filter(x=>x.id!==id);await saveAndRender('deleted','Document record deleted')}}
 
-async function exportBackup(){await persist();let blob=new Blob([JSON.stringify({app:'FD Manager Pro',version:3,encrypted:true,salt:localStorage.getItem(SALT),payload:JSON.parse(localStorage.getItem(STORE)),exportedAt:new Date().toISOString()},null,2)],{type:'application/json'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='fd-manager-encrypted-backup-'+todayISO()+'.json';a.click();URL.revokeObjectURL(a.href);toast('Encrypted backup exported')}
+async function exportBackup(){await persist();let blob=new Blob([JSON.stringify({app:'FD Manager Pro',version:3,encrypted:true,salt:localStorage.getItem(SALT),payload:JSON.parse(localStorage.getItem(STORE)),exportedAt:new Date().toISOString()},null,2)],{type:'application/json'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='fd-manager-encrypted-backup-'+todayISO()+'.json';a.click();URL.revokeObjectURL(a.href);banner('done','Backup exported','Keep the file and its password safe.')}
 $('exportBtn').onclick=$('quickBackup').onclick=exportBackup;$('restoreBtn').onclick=()=>$('backupFile').click();
 $('backupFile').onchange=async e=>{
   const file=e.target.files[0];e.target.value='';
@@ -603,7 +631,7 @@ $('backupFile').onchange=async e=>{
     incoming=normalise(incoming);
     if(!await ask('Restore backup and replace the current records on this device?\n\nAfter this, unlock the app with the password of the backup.',{ok:'Restore'}))return;
     await replaceVault(incoming,k,b.salt);
-    renderAll();toast('Backup restored');
+    renderAll();banner('updated','Backup restored',`${data.deposits.length} deposits and ${data.accounts.length} accounts`);
   }catch(err){showMessage('Restore failed: '+err.message)}
 };
 /** Change records, key and salt together. The old ones come back if saving fails, so records are never left unreadable. */
@@ -639,30 +667,36 @@ $('installAppBtn').onclick=async()=>{
   installPromptEvent.prompt();await installPromptEvent.userChoice;installPromptEvent=null;
 };
 function updateNotifStatus(){
-  const el=$('notifStatus');if(!el)return;
+  const el=$('notifStatus');$('remindersSwitch').checked=remindersOn();
   if(!('Notification'in window)){el.textContent='This browser does not support web notifications. Dashboard alerts remain available.';return;}
   const p=Notification.permission;
   if(location.protocol!=='https:' && location.hostname!=='localhost'){
     el.textContent='Not installed from a secure HTTPS website. Browser background/push notifications require HTTPS.';
+  }else if(p==='granted'&&!remindersOn()){
+    el.textContent='Notifications are off. Dashboard alerts still appear.';
   }else if(p==='granted'){
     el.textContent='Permission granted. Notifications can be shown while this page is active; fully closed-app reminders need a configured push server.';
   }else if(p==='denied'){
     el.textContent='Notifications are blocked in browser settings. Allow notifications for this website to continue.';
   }else{
-    el.textContent='Notifications are not enabled. Tap Enable notifications and allow the browser prompt.';
+    el.textContent='Notifications are not enabled. Turn on the switch and allow the browser prompt.';
   }
 }
-$('enableNotifications').onclick=async()=>{
-  if(!('Notification'in window)){showMessage('This browser does not support notifications.');return;}
-  if(location.protocol!=='https:' && location.hostname!=='localhost'){
-    showMessage('Please host this app on an HTTPS website first. Notifications do not work reliably from a file saved on your phone.');
-    updateNotifStatus();return;
+$('remindersSwitch').onchange=async e=>{
+  if(!e.target.checked){
+    localStorage.setItem(REM_OFF,'1');
+    banner('disabled','Notifications disabled','Reminders still appear on the dashboard.');
+  }else if(!('Notification'in window)){
+    showMessage('This browser does not support notifications.');
+  }else{
+    try{
+      if(await Notification.requestPermission()==='granted'){
+        localStorage.removeItem(REM_OFF);
+        banner('enabled','Notifications enabled','You will be reminded 5, 3 and 2 days before, and on the day.');
+        checkReminders();
+      }else showMessage('Notifications are blocked for this site. Allow them in your browser settings, then try again.');
+    }catch(err){showMessage('Could not enable notifications: '+(err.message||err))}
   }
-  try{
-    const p=await Notification.requestPermission();
-    if(p==='granted'){toast('Notification permission enabled');checkReminders();}
-    else toast('Notification permission not granted');
-  }catch(err){showMessage('Could not enable notifications: '+(err.message||err));}
   updateNotifStatus();
 };
 
@@ -692,13 +726,13 @@ $('registerPushBtn').onclick=async()=>{
     const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscription:subscription.toJSON(),app:'FD Manager Pro'})});
     if(!response.ok)throw Error('Server returned HTTP '+response.status);
     status.textContent='This device is registered with the push server. The server must now schedule and send maturity reminders.';
-    toast('Device registered for push notifications');
+    banner('enabled','Push notifications enabled');
   }catch(err){
     status.textContent='Push registration failed: '+(err.message||err);
   }
 };
 function checkReminders(){
-  if(!('Notification'in window)||Notification.permission!=='granted')return;
+  if(!remindersOn())return;
   let sent=JSON.parse(localStorage.getItem(REM)||'{}'),today=todayISO();
   const reminderDays=[5,3,2,0];
   data.deposits.forEach(x=>{
@@ -723,10 +757,10 @@ $('changePassword').onclick=async()=>{
   if(first===null)return;
   if(first.length<8)return showMessage('New password must have at least 8 characters');
   if(await ask('Enter the new password again',{input:'password'})!==first)return showMessage('Passwords do not match. Your password was not changed.');
-  try{const salt=newSalt();await replaceVault(data,await derive(first,salt),b64(salt));toast('Password changed')}
+  try{const salt=newSalt();await replaceVault(data,await derive(first,salt),b64(salt));banner('updated','Password changed')}
   catch(err){showMessage(err.message)}
 };
-$('csvBtn').onclick=()=>{let rows=[['Type','Bank','Owner','Scheme','Receipt no.','Account no.','Linked account','Opened','Amount kept','Rate','Maturity','Tenure','Bank maturity value','Calculated maturity','Status'],...data.deposits.map(x=>{let acc=x.accountId?accountById(x.accountId):null;return [x.type,x.bank,memberName(x.owner),x.scheme,x.receiptNo||x.receipt||'',x.accountNo||'',acc?acc.accountNo:'',x.opened,principal(x),x.rate,x.maturity,tenureLabel(x),x.maturityValue||'',estimate(x),status(x)]})];let csv=rows.map(r=>r.map(csvCell).join(',')).join('\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.download='fd-manager-report.csv';a.click();URL.revokeObjectURL(a.href)};
+$('csvBtn').onclick=()=>{let rows=[['Type','Bank','Owner','Scheme','Receipt no.','Account no.','Linked account','Opened','Amount kept','Rate','Maturity','Tenure','Bank maturity value','Calculated maturity','Status'],...data.deposits.map(x=>{let acc=x.accountId?accountById(x.accountId):null;return [x.type,x.bank,memberName(x.owner),x.scheme,x.receiptNo||x.receipt||'',x.accountNo||'',acc?acc.accountNo:'',x.opened,principal(x),x.rate,x.maturity,tenureLabel(x),x.maturityValue||'',estimate(x),status(x)]})];let csv=rows.map(r=>r.map(csvCell).join(',')).join('\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.download='fd-manager-report.csv';a.click();URL.revokeObjectURL(a.href);banner('done','Report exported',a.download)};
 
 
 $('sampleBtn').onclick=async()=>{
@@ -741,14 +775,19 @@ $('sampleBtn').onclick=async()=>{
     deposit({type:'FD',bank:'Demo Co-operative Bank',owner:spouse,accountId:a2,receiptNo:'S-102',opened:at(-300),maturity:at(430),amount:150000,rate:7.5}),
     deposit({type:'RD',bank:'Example Bank',owner:'self',accountId:null,receiptNo:'S-103',opened:at(-100),maturity:at(265),amount:5000,rate:6.8}));
   log('Loaded sample data','3 deposits');
-  await saveAndRender('Sample data loaded');
+  await saveAndRender('created','Sample data loaded','Remove it any time from Backup & settings.');
 };
 
 // Buttons drawn from records carry data-action and data-id, so the page needs no inline scripts
 const actions={viewPhoto,openBreak,openTransfer,editDeposit,details,removeDeposit,viewAccount,editAccount,deleteAccount,renameMember,deleteMember,deleteDoc};
 document.addEventListener('click',e=>{
-  const button=e.target.closest('[data-action],[data-close]');
+  if(e.target.closest('[data-hide-banner]'))return hideBanner();
+  const button=e.target.closest('[data-action],[data-close],[data-go]');
   if(!button)return;
+  if(button.dataset.go){
+    if(button.dataset.status!==undefined){for(const id of ['depSearch','depType','depHolder','depBank','depAccount'])$(id).value='';$('depStatus').value=button.dataset.status;renderDeposits()}
+    go(button.dataset.go);scrollTo(0,0);return;
+  }
   if(button.dataset.close)closeDialog(button.dataset.close);
   else actions[button.dataset.action]?.(button.dataset.id);
 });

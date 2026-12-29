@@ -81,3 +81,10 @@ export function normalise(raw){
   });
   return out;
 }
+
+/** How much of the term has passed, from 0 to 100. */
+export function progress(x,now=Date.now()){
+  const start=new Date(x.opened+'T00:00:00').getTime(),end=new Date(x.maturity+'T00:00:00').getTime();
+  if(!(end>start))return 100;
+  return Math.round(Math.min(1,Math.max(0,(now-start)/(end-start)))*100);
+}

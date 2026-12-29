@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#123c35"><meta name="description" content="Secure FD and RD manager with maturity reminders."><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><link rel="icon" href="./icon.svg" type="image/svg+xml"><title>FD Manager Pro</title>
+<link rel="stylesheet" href="./styles.css"></head><body>
+<div id="lockscreen" class="lockscreen"><div class="lockcard"><div class="brand" style="color:#123c35">◈ FD Manager Pro</div><h1 id="lockTitle">Create your app password</h1><p id="lockHint">Your financial records will be encrypted on this device. Use a password you can safely remember.</p><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" placeholder="At least 8 characters"><div id="confirmWrap"><label for="confirmPassword">Confirm password</label><input id="confirmPassword" type="password" autocomplete="new-password" placeholder="Re-enter password"></div><button id="unlockBtn" style="width:100%">Continue</button><p id="lockError" role="alert" style="color:#a93228"></p><p>Your records stay in this browser. Nobody else, including the owner of this website, can see them or reset your password. Export a backup regularly.</p><noscript>This app needs JavaScript.</noscript></div></div>
+<div id="app" class="hidden">
+<header><div><div class="brand">◈ FD Manager Pro</div><div class="muted">Family financial records, organised securely.</div></div><div class="toolbar"><span class="muted" id="todayLabel"></span><button class="small hidden" id="updateBtn">Update app</button><button class="secondary small" id="lockBtn">Lock app</button></div></header>
+<div class="layout"><aside class="side" id="nav">
+<button class="nav active" data-page="dashboard">▦ Dashboard</button>
+<button class="nav" data-page="accounts">🏦 Accounts</button>
+<button class="nav" data-page="deposits">▤ FD / RD records</button>
+<button class="nav" data-page="family">♙ Family profiles</button>
+<button class="nav" data-page="documents">▣ Documents</button>
+<button class="nav" data-page="reports">▥ Reports</button>
+<button class="nav" data-page="settings">⚙ Backup & settings</button>
+</aside><main>
+<section id="page-dashboard">
+<div class="topline"><h1>Overview</h1><div class="toolbar"><button id="quickAdd">＋ Add deposit</button><button class="secondary" id="quickBackup">Export backup</button></div></div>
+<div class="stats"><div class="stat"><small>Total amount kept</small><strong id="statPrincipal">₹0</strong></div><div class="stat"><small>Active deposits</small><strong id="statActive">0</strong></div><div class="stat"><small>Maturing in 30 days</small><strong id="statSoon">0</strong></div><div class="stat"><small>Matured deposits</small><strong id="statMatured">0</strong></div></div>
+<div class="stats" style="grid-template-columns:repeat(2,1fr)"><div class="stat"><small>Total account balances</small><strong id="statAccBalance">₹0</strong></div><div class="stat"><small>Est. total maturity value</small><strong id="statEstMaturity">₹0</strong></div></div>
+<div id="maturityAlerts" class="hidden" style="margin-bottom:14px"></div>
+<div id="samplePanel" class="panel hidden"><h2>New here?</h2><p class="muted">Load a few made-up accounts and deposits to look around. You can remove them later with "Delete all app data".</p><button class="secondary" id="sampleBtn">Load sample data</button></div>
+<div class="panel"><h2>Accounts & balances</h2><div id="dashAccounts" class="cards"></div></div>
+<div class="panel"><h2>Upcoming maturities</h2><div id="upcoming" class="cards"></div></div>
+<div class="panel"><h2>Recent activity</h2><div id="activity" class="muted">No activity recorded yet.</div></div>
+</section>
+
+<section id="page-accounts" class="hidden">
+<div class="topline"><h1>Account management</h1><button id="addAccountBtn">＋ Add account</button></div>
+<div class="notice">Link FDs/RDs to bank accounts. When you add a deposit to an account, the principal increases the account balance. Breaks reduce balance; transfers move balance between accounts. Interest is tracked separately on each deposit.</div>
+<div class="panel"><div class="filters" style="grid-template-columns:2fr 1fr"><input id="accSearch" aria-label="Search accounts" placeholder="Search by account number, bank, or holder"><select id="accBankFilter" aria-label="Filter by bank"><option value="">All banks</option></select></div></div>
+<div id="accountList" class="cards"></div>
+</section>
+
+<section id="page-deposits" class="hidden"><div class="topline"><h1>FD / RD records</h1><button id="addDepositBtn">＋ Add FD / RD</button></div><div class="panel"><div class="filters"><input id="depSearch" aria-label="Search deposits" placeholder="Search bank, holder, scheme, receipt"><select id="depType" aria-label="Filter by type"><option value="">All types</option><option>FD</option><option>RD</option></select><select id="depStatus" aria-label="Filter by status"><option value="">All statuses</option><option>Active</option><option>Maturing soon</option><option>Matured</option><option>Broken</option></select></div><div class="filters" style="grid-template-columns:1fr 1fr 1fr"><select id="depHolder" aria-label="Filter by family member"><option value="">All family members</option></select><select id="depBank" aria-label="Filter by bank"><option value="">All banks</option></select><select id="depAccount" aria-label="Filter by account"><option value="">All accounts</option></select></div></div><div id="depositList" class="cards"></div></section>
+
+<section id="page-family" class="hidden"><div class="topline"><h1>Family profiles</h1><button id="addMember">＋ Add family member</button></div><div class="notice">Profiles help organise ownership. This app is a personal organiser, not a shared multi-user login system.</div><div id="familyList" class="cards"></div></section>
+<section id="page-documents" class="hidden"><div class="topline"><h1>Document register</h1><button id="addDocument">＋ Add document record</button></div><div class="notice">Store document references and notes here. This starter version does not upload or encrypt actual scans/photos beyond FD receipt images stored with each deposit. Keep sensitive originals in a secure location.</div><div id="documentList" class="cards"></div></section>
+<section id="page-reports" class="hidden"><div class="topline"><h1>Reports</h1><div class="toolbar"><button class="secondary" id="csvBtn">Export CSV</button></div></div><div class="panel"><h2>Portfolio summary</h2><div id="reportSummary" class="grid3"></div></div><div class="panel"><h2>Bank-wise principal</h2><div id="bankReport" class="tablewrap"></div></div><div class="panel"><h2>Maturity schedule</h2><div id="maturityReport" class="tablewrap"></div></div></section>
+<section id="page-settings" class="hidden"><div class="topline"><h1>Backup & settings</h1></div><div class="panel"><h2>Manual backup and restore</h2><p class="muted">Export an encrypted backup file to move your data between phone and laptop. Restore replaces records on this device.</p><div class="toolbar"><button id="exportBtn">Export encrypted backup</button><button class="secondary" id="restoreBtn">Restore backup</button><button class="secondary" id="viewAllHistoryBtn">View all history</button><button class="danger" id="clearAllHistoryBtn">Delete all app data</button><input id="backupFile" type="file" accept=".json,application/json" class="hidden"></div><p class="muted" style="margin-top:10px">Delete all app data permanently removes every FD/RD, bank account, family profile, document, transaction and history entry. Your app password is retained.</p></div><div class="panel"><h2>Install app</h2><p class="muted">Add FD Manager Pro to your home screen. It also works offline.</p><button class="secondary" id="installAppBtn">Install app</button></div><div class="panel"><h2>Maturity reminders</h2><p>Reminder schedule: <b>5 days before</b>, <b>3 days before</b>, <b>2 days before</b>, and <b>on the maturity date</b>.</p><p class="muted"><b>Dashboard alerts</b> work whenever you open the app. Browser notifications can appear while the app is open. This PWA also supports incoming web-push notifications, but reminders while the app is fully closed require a separately hosted push server. Use the HTTPS website and install it to your home screen for the best experience. A standalone HTML file cannot deliver reliable background notifications.</p><button id="enableNotifications">Enable browser notifications</button><p id="notifStatus" class="muted" style="margin-top:8px;font-size:12px"></p></div><div class="panel"><h2>Background push setup</h2><p class="muted">To receive maturity reminders while FD Manager Pro is fully closed, connect a secure push server. The server must provide a VAPID public key and a subscription endpoint. These are not supplied with this offline app.</p><div class="field" style="margin:10px 0"><label for="pushPublicKey">Push server VAPID public key</label><input id="pushPublicKey" placeholder="Paste the public VAPID key"></div><div class="field" style="margin:10px 0"><label for="pushEndpoint">Subscription endpoint URL</label><input id="pushEndpoint" type="url" placeholder="https://your-server.example/subscribe"></div><button id="registerPushBtn" class="secondary">Register this device for push</button><p id="pushStatus" class="muted" style="margin-top:8px;font-size:12px">Not configured. Background reminders will not arrive until a push server is connected.</p></div><div class="panel"><h2>Security</h2><p class="muted">Data is encrypted in local browser storage using a password-derived key. Do not forget your password: there is no password reset without a backup. Receipt photos are stored as compressed data inside the encrypted records.</p><button class="secondary" id="changePassword">Change app password</button><p class="muted">The app locks itself after 10 minutes without activity.</p></div><p class="muted">Version <span id="appVersion">__VERSION__</span></p></section>
+</main></div></div>
+
+<!-- Deposit dialog -->
+<dialog id="depositDialog"><div class="modal"><div class="modalhead"><h2 id="depFormTitle">Add FD / RD</h2><button class="secondary small" type="button" data-close="depositDialog">Close</button></div><form id="depForm"><input type="hidden" id="depId"><div class="formgrid">
+<div class="field"><label for="type">Type *</label><select id="type"><option>FD</option><option>RD</option></select></div>
+<div class="field"><label for="bank">Bank / institution *</label><input id="bank" required></div>
+<div class="field"><label for="owner">Owner / family member *</label><select id="owner" required></select></div>
+<div class="field"><label for="accountId">Linked account</label><select id="accountId"><option value="">— None —</option></select></div>
+<div class="field"><label for="scheme">Scheme name</label><input id="scheme" placeholder="Regular FD, Tax saver, RD..."></div>
+<div class="field"><label for="receiptNo">Receipt no.</label><input id="receiptNo" placeholder="Bank receipt / FD number"></div>
+<div class="field"><label for="accountNo">Account no. (on receipt)</label><input id="accountNo" placeholder="Account number shown on receipt"></div>
+<div class="field"><label for="opened">Opening date *</label><input id="opened" type="date" required></div>
+<div class="field"><label id="amountLabel" for="amount">Amount kept (₹) *</label><input id="amount" type="number" min="0" step=".01" required placeholder="Money deposited / kept"></div>
+<div class="field"><label id="frequencyLabel" for="frequency">Compounding frequency</label><select id="frequency"><option value="4">Quarterly compounding</option><option value="12">Monthly compounding</option><option value="2">Half-yearly compounding</option><option value="1">Yearly compounding</option><option value="custom">Custom (times per year)</option></select></div>
+<div class="field hidden" id="customFreqWrap"><label for="customFrequency">Custom compounding (times per year) *</label><input id="customFrequency" type="number" min="1" max="365" step="1" placeholder="e.g. 1, 2, 4, 12, 365"></div>
+<div class="field"><label for="rate">Interest rate (% p.a.) *</label><input id="rate" type="number" min="0" max="100" step=".01" required></div>
+<div class="field"><label for="maturity">Maturity date *</label><input id="maturity" type="date" required></div>
+<div class="field"><label for="maturityValue">Bank maturity value (₹) — optional</label><input id="maturityValue" type="number" min="0" step=".01" placeholder="If known from bank"></div>
+<div class="field"><label for="payout">Interest / payout option</label><select id="payout"><option>Cumulative / reinvested</option><option>Monthly payout</option><option>Quarterly payout</option><option>Half-yearly payout</option><option>Annual payout</option><option>Other / not specified</option></select></div>
+<div class="field wide hidden" id="rdInfo"><label>RD note</label><p class="muted" style="margin:0;font-size:12px">For RD, <b>Amount kept</b> is treated as the monthly instalment. Maturity is calculated from monthly deposits over the full tenure at the given rate.</p></div>
+<div class="field wide"><label for="notes">Notes / renewal instructions</label><textarea id="notes" rows="2"></textarea></div>
+<div class="field wide"><label for="receiptPhoto">FD / RD receipt photo</label><input id="receiptPhoto" type="file" accept="image/*"><div class="photo-actions"><button type="button" class="secondary small hidden" id="clearPhoto">Remove photo</button></div><img id="photoPreview" class="photo-preview hidden" alt="Receipt preview"></div>
+</div>
+<div class="section">Additional amount entries (FD top-ups / extra deposits)</div><div class="muted" style="font-size:12px">For a separately issued bank receipt, create a separate FD/RD record instead.</div><div id="additions"></div><button type="button" class="secondary small" id="addAddition">＋ Add amount entry</button>
+<div class="panel" style="margin-top:14px;background:#f5faf7;box-shadow:none"><b>Calculated maturity value</b><div id="estimate" style="font-size:22px;font-weight:800;margin:5px 0">—</div><small class="muted">Based on amount kept, interest rate, compounding frequency, and exact tenure (opening → maturity). Bank figures may differ slightly due to day-count conventions or tax. Prefer the bank-issued maturity value when available.</small></div>
+<div class="modalfoot"><button type="button" class="secondary" data-close="depositDialog">Cancel</button><button type="submit">Save record</button></div></form></div></dialog>
+
+<!-- Account dialog -->
+<dialog id="accountDialog"><div class="modal"><div class="modalhead"><h2 id="accFormTitle">Add account</h2><button class="secondary small" type="button" data-close="accountDialog">Close</button></div><form id="accountForm"><input type="hidden" id="accId">
+<div class="formgrid">
+<div class="field"><label for="accNumber">Account number *</label><input id="accNumber" required placeholder="e.g. 1234567890"></div>
+<div class="field"><label for="accBank">Bank / institution *</label><input id="accBank" required></div>
+<div class="field"><label for="accHolder">Account holder *</label><select id="accHolder" required></select></div>
+<div class="field"><label for="accSeed">Opening / seed balance (₹)</label><input id="accSeed" type="number" min="0" step=".01" value="0" placeholder="Optional starting balance"></div>
+<div class="field wide"><label for="accNotes">Notes</label><textarea id="accNotes" rows="2"></textarea></div>
+</div>
+<div class="modalfoot"><button type="button" class="secondary" data-close="accountDialog">Cancel</button><button type="submit">Save account</button></div></form></div></dialog>
+
+<!-- Account detail dialog -->
+<dialog id="accountDetailDialog"><div class="modal"><div class="modalhead"><h2 id="accDetailTitle">Account</h2><button class="secondary small" type="button" data-close="accountDetailDialog">Close</button></div>
+<div id="accDetailBody"></div>
+</div></dialog>
+
+<!-- Break FD dialog -->
+<dialog id="breakDialog"><div class="modal"><div class="modalhead"><h2>Break FD / RD</h2><button class="secondary small" type="button" data-close="breakDialog">Close</button></div><form id="breakForm"><input type="hidden" id="breakDepId">
+<div class="formgrid">
+<div class="field"><label for="breakDate">Break date *</label><input id="breakDate" type="date" required></div>
+<div class="field"><label for="breakAmount">Amount received / broken amount (₹) *</label><input id="breakAmount" type="number" min="0" step=".01" required></div>
+<div class="field wide"><label for="breakReason">Reason for breaking *</label><select id="breakReason" required><option value="">Select reason</option><option>Premature withdrawal</option><option>Emergency / medical</option><option>Better rate elsewhere</option><option>Liquidity need</option><option>Maturity taken early</option><option>Other</option></select></div>
+<div class="field wide"><label for="breakNotes">Notes</label><textarea id="breakNotes" rows="2" placeholder="Penalty, bank reference, etc."></textarea></div>
+</div>
+<p class="muted" style="margin-top:10px">The broken amount will be deducted from the linked account balance (if any). Deposit status becomes Broken.</p>
+<div class="modalfoot"><button type="button" class="secondary" data-close="breakDialog">Cancel</button><button type="submit" class="danger">Confirm break</button></div></form></div></dialog>
+
+<!-- Transfer FD dialog -->
+<dialog id="transferDialog"><div class="modal"><div class="modalhead"><h2>Transfer FD / RD to another account</h2><button class="secondary small" type="button" data-close="transferDialog">Close</button></div><form id="transferForm"><input type="hidden" id="transferDepId">
+<div class="formgrid">
+<div class="field"><label for="transferDate">Transfer date *</label><input id="transferDate" type="date" required></div>
+<div class="field"><label for="transferToAccount">Destination account *</label><select id="transferToAccount" required></select></div>
+<div class="field"><label for="transferAmount">Principal / amount transferred (₹) *</label><input id="transferAmount" type="number" min="0" step=".01" required></div>
+<div class="field wide"><label for="transferNotes">Notes</label><textarea id="transferNotes" rows="2" placeholder="Bank transfer reference, reason, etc."></textarea></div>
+</div>
+<p class="muted" style="margin-top:10px">Balance decreases on the source account and increases on the destination account by the transferred amount. The FD stays active and is linked to the new account. Totals still include this deposit.</p>
+<div class="modalfoot"><button type="button" class="secondary" data-close="transferDialog">Cancel</button><button type="submit">Confirm transfer</button></div></form></div></dialog>
+
+<dialog id="memberDialog"><div class="modal"><div class="modalhead"><h2>Add family member</h2><button class="secondary small" type="button" data-close="memberDialog">Close</button></div><form id="memberForm"><div class="field"><label for="memberName">Name *</label><input id="memberName" required></div><div class="field" style="margin-top:10px"><label for="memberRelation">Relationship (optional)</label><input id="memberRelation" placeholder="Self, spouse, parent..."></div><div class="modalfoot"><button type="button" class="secondary" data-close="memberDialog">Cancel</button><button>Save member</button></div></form></div></dialog>
+<dialog id="docDialog"><div class="modal"><div class="modalhead"><h2>Add document record</h2><button class="secondary small" type="button" data-close="docDialog">Close</button></div><form id="docForm"><div class="formgrid"><div class="field"><label for="docTitle">Document title *</label><input id="docTitle" required placeholder="FD receipt, PAN, KYC..."></div><div class="field"><label for="docCategory">Document category</label><select id="docCategory"><option>KYC</option><option>FD / RD receipt</option><option>Loan</option><option>Tax</option><option>Other</option></select></div><div class="field"><label for="docOwner">Owner</label><select id="docOwner"></select></div><div class="field"><label for="docRef">Reference / file location</label><input id="docRef" placeholder="Folder, physical file, reference no."></div><div class="field wide"><label for="docNotes">Notes</label><textarea id="docNotes"></textarea></div></div><div class="modalfoot"><button type="button" class="secondary" data-close="docDialog">Cancel</button><button>Save document record</button></div></form></div></dialog>
+<dialog id="allHistoryDialog"><div class="modal"><div class="modalhead"><h2>All history</h2><button class="secondary small" type="button" data-close="allHistoryDialog">Close</button></div><div id="allHistoryBody"></div></div></dialog>
+<dialog id="photoDialog"><div class="modal"><div class="modalhead"><h2>Receipt</h2><button class="secondary small" type="button" data-close="photoDialog">Close</button></div><img id="photoFull" alt="Receipt photo" style="max-width:100%"></div></dialog>
+<dialog id="askDialog" aria-labelledby="askMessage"><form id="askForm" class="modal"><p id="askMessage" style="white-space:pre-wrap;margin-top:0"></p><input id="askInput" aria-labelledby="askMessage" class="hidden"><div class="modalfoot"><button type="button" class="secondary" id="askCancel">Cancel</button><button type="submit" id="askOk">OK</button></div></form></dialog>
+<div id="toast" role="status" class="toast hidden"></div>
+<script type="module" src="./js/app.js"></script></body></html>

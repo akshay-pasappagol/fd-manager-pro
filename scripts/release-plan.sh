@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Decides what a release run has to do. Usage: TAG=v1.2.0 scripts/release-plan.sh
+# Decides what a release run has to do. Usage: TAG=v1.2.0 [COMMIT=<sha>] scripts/release-plan.sh
 # Prints commit, archived and previous as name=value lines.
 set -euo pipefail
 
@@ -11,11 +11,19 @@ fail() { echo "::error::$1" >&2; exit 1; }
 saved=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
   --jq '.[] | select(any(.assets[]; .name == "site.tar.gz")) | .tag_name')
 
-if commit=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}"); then
-  git merge-base --is-ancestor "$commit" origin/main || fail "$TAG is not on main. Merge it first."
-else
-  commit=$(git rev-parse origin/main)
+wanted=
+if [[ -n "${COMMIT:-}" ]]; then
+  [[ "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]] || fail "'$COMMIT' is not a commit ID."
+  wanted=$(git rev-parse -q --verify "$COMMIT^{commit}") || fail "Commit $COMMIT was not found."
 fi
+
+# An existing tag decides the commit. A new one goes on the chosen commit, or on the newest one.
+if commit=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}"); then
+  [[ -z "$wanted" || "$wanted" == "$commit" ]] || fail "$TAG already belongs to commit $commit."
+else
+  commit=${wanted:-$(git rev-parse origin/main)}
+fi
+git merge-base --is-ancestor "$commit" origin/main || fail "$TAG is not on main. Merge it first."
 
 archived=false
 if grep -qxF "$TAG" <<< "$saved"; then

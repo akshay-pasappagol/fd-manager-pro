@@ -54,6 +54,8 @@ git tag v1.3.0 origin/main && git push origin v1.3.0
 
 **Go back to an older version:** run the same workflow with the older version, such as `v1.1.0`. It puts the saved copy back online without rebuilding it.
 
+**Release an older commit:** enter its ID as well. Otherwise a new version is made from the newest commit on `main`.
+
 **Save without releasing:** tick "Only save a copy" to keep a version under Releases without putting it online.
 
 **Take the site down:** open Settings → Pages → the "…" menu → Unpublish site. Ask people to export a backup first.

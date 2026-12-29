@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountBalance, csvCell, esc, estimate, normalise, principal, status, tenureLabel, todayISO } from "../../public/js/calc.js";
+import { accountBalance, csvCell, esc, estimate, normalise, principal, progress, status, tenureLabel, todayISO } from "../../public/js/calc.js";
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.01, `${actual} is not ${expected}`);
 const inDays = (n) => {
@@ -65,4 +65,12 @@ test("restored records are cleaned up", () => {
   assert.deepEqual(data.deposits, [{ type: "FD", status: undefined, receiptPhoto: null }]);
   assert.equal(data.members[0].id, "self");
   assert.deepEqual(data.accounts, []);
+});
+
+test("progress runs from 0 to 100 over the term", () => {
+  const fd = { opened: "2025-01-01", maturity: "2025-01-11" };
+  assert.equal(progress(fd, new Date(2024, 0, 1)), 0);
+  assert.equal(progress(fd, new Date(2025, 0, 6)), 50);
+  assert.equal(progress(fd, new Date(2026, 0, 1)), 100);
+  assert.equal(progress({ opened: "2025-01-01", maturity: "2025-01-01" }), 100);
 });

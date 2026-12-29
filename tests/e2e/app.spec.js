@@ -118,6 +118,62 @@ test("balances follow a deposit through transfer, edit, break and delete", async
   await expect(balance(page, "A-1")).toHaveText("₹1,000.00");
 });
 
+test("each action shows its own banner, and dialogs say what they do", async ({ page }) => {
+  const shows = async (kind, text) => {
+    await expect(page.locator("#banner")).toHaveClass(new RegExp(`show ${kind}`));
+    await expect(page.locator("#banner")).toContainText(text);
+  };
+  await create(page);
+  await addDeposit(page);
+  await shows("created", "Deposit added");
+  await page.click("#banner button");
+  await expect(page.locator("#banner")).toBeHidden();
+
+  await page.click("#depositList [data-action=details]");
+  await expect(page.locator("#depositDetailDialog")).toHaveAttribute("data-mode", "read");
+  await expect(page.locator("#depDetailBody")).toContainText("₹50,000.00");
+  await page.click("[data-close=depositDetailDialog]");
+
+  await page.click("#depositList [data-action=editDeposit]");
+  await expect(page.locator("#depositDialog")).toHaveAttribute("data-mode", "update");
+  await page.click("#depForm [type=submit]");
+  await shows("updated", "Deposit updated");
+  await page.click("#depositList [data-action=removeDeposit]");
+  await answer(page);
+  await shows("deleted", "Deposit deleted");
+});
+
+test("notifications can be enabled and disabled", async ({ page }) => {
+  // Headless Chromium always reports notifications as blocked, so stand in for a visitor who allows them
+  await page.addInitScript(() => {
+    Object.defineProperty(Notification, "permission", { get: () => "granted" });
+    Notification.requestPermission = async () => "granted";
+  });
+  await create(page);
+  await open(page, "settings");
+  await expect(page.locator("#remindersSwitch")).toBeChecked();
+  await page.uncheck("#remindersSwitch");
+  await expect(page.locator("#banner")).toContainText("Notifications disabled");
+  await page.reload();
+  await unlock(page, PASSWORD);
+  await open(page, "settings");
+  await expect(page.locator("#remindersSwitch")).not.toBeChecked();
+  await page.check("#remindersSwitch");
+  await expect(page.locator("#banner")).toContainText("Notifications enabled");
+});
+
+test("dashboard totals open the matching records", async ({ page }) => {
+  await create(page);
+  await page.click("#sampleBtn");
+  await expect(page.locator("#todayLabel")).toContainText(String(new Date().getFullYear()));
+  await page.click(".stat:has(#statSoon)");
+  await expect(page.locator("#page-deposits")).toBeVisible();
+  await expect(page.locator("#depositList .item")).toHaveCount(1);
+  await open(page, "dashboard");
+  await page.click(".stat:has(#statPrincipal)");
+  await expect(page.locator("#depositList .item")).toHaveCount(3);
+});
+
 test("a receipt photo can be added, viewed and removed", async ({ page }) => {
   await create(page);
   await addDeposit(page);
@@ -173,7 +229,7 @@ test("changing the password locks out the old one", async ({ page }) => {
   await answer(page, "a new password");
   await expect(page.locator("#askMessage")).toContainText("again");
   await answer(page, "a new password");
-  await expect(page.locator("#toast")).toHaveText("Password changed");
+  await expect(page.locator("#banner")).toContainText("Password changed");
   await page.click("#lockBtn");
   await unlock(page, PASSWORD);
   await expect(page.locator("#lockError")).toContainText("Incorrect");

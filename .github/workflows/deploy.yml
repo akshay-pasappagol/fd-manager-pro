@@ -1,78 +1,143 @@
-name: Check and deploy
+name: Check and release
 
 on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
-      ref:
-        description: Commit to deploy. Use an earlier commit to roll back.
-        default: main
+      tag:
+        description: Version, such as v1.2.0. A new one is released; an older one is put back online.
+        required: true
+      archive_only:
+        description: Only save a copy, without putting it online
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  # Deployments run one at a time. Each pull request has its own group.
-  group: ${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
+  # Releases run one at a time. Everything else has its own group.
+  group: ${{ github.event_name == 'workflow_dispatch' && 'pages' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # GitHub Pages only accepts deployments from main, so a pushed tag starts the release there
+  start:
+    name: Start the release
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  plan:
+    name: Plan the release
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      archived: ${{ steps.plan.outputs.archived }}
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        run: |
+          scripts/release-plan.sh > plan.txt
+          tee -a "$GITHUB_OUTPUT" < plan.txt
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+
+  # A saved version already passed these. Running them again could block going back to it.
   checks:
+    needs: plan
+    if: >-
+      !cancelled() && github.ref_type != 'tag' &&
+      (needs.plan.result == 'skipped' || (needs.plan.result == 'success' && needs.plan.outputs.archived != 'true'))
     uses: ./.github/workflows/checks.yml
     permissions:
       contents: read
       security-events: write
     with:
-      ref: ${{ inputs.ref }}
+      ref: ${{ needs.plan.outputs.commit }}
 
-  deploy:
-    name: Deploy to GitHub Pages
-    needs: checks
-    if: github.event_name != 'pull_request'
+  archive:
+    name: Save this version
+    needs: [plan, checks]
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+      COMMIT: ${{ needs.plan.outputs.commit }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: APP_VERSION="$TAG" node scripts/build.js
+      - run: tar -czf site.tar.gz -C dist .
+      - name: Add it to Releases
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" site.tar.gz
+          else
+            gh release create "$TAG" site.tar.gz --target "$COMMIT" --title "$TAG" --generate-notes --latest=false
+          fi
+
+  publish:
+    name: Release
+    needs: [plan, archive]
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.archive_only &&
+      (needs.archive.result == 'success' || needs.plan.outputs.archived == 'true')
+    uses: ./.github/workflows/publish.yml
     permissions:
       contents: read
       pages: write
       id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    outputs:
-      url: ${{ steps.deployment.outputs.page_url }}
-      commit: ${{ steps.commit.outputs.sha }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - id: commit
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - run: node scripts/build.js
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: dist
-      - id: deployment
-        uses: actions/deploy-pages@v4
+    with:
+      tag: ${{ inputs.tag }}
 
-  smoke:
-    name: Check the live site
-    needs: deploy
+  finish:
+    name: Mark as the live version
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - run: node scripts/smoke.js "$URL" "$COMMIT"
+      - run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
         env:
-          URL: ${{ needs.deploy.outputs.url }}
-          COMMIT: ${{ needs.deploy.outputs.commit }}
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+
+  restore:
+    name: Put the previous version back
+    needs: [plan, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'failure' && needs.plan.outputs.previous != '' }}
+    uses: ./.github/workflows/publish.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    with:
+      tag: ${{ needs.plan.outputs.previous }}

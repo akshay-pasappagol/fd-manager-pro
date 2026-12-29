@@ -37,12 +37,23 @@ npm start
 | `public/js/app.js` | Pages, forms and storage |
 | `public/sw.js` | Offline use and updates |
 
-## Deployment
+## Releases
 
-1. A pull request runs lint, unit tests, browser tests, a dependency audit and a security scan.
-2. Merging to `main` runs them again, then deploys to GitHub Pages. A failed check stops the deployment.
-3. The live site is then checked: it must serve the new commit and every file.
+Merging to `main` runs every check but does not change the live site. A version tag does.
 
-**Roll back:** open Actions → Check and deploy → Run workflow, and enter an earlier commit.
+**Release a new version:** open Actions → Check and release → Run workflow, and enter the next version, such as `v1.3.0`. Or push a tag:
 
-**Take it down:** open Settings → Pages → the "…" menu → Unpublish site. Ask people to export a backup first.
+```bash
+git tag v1.3.0 origin/main && git push origin v1.3.0
+```
+
+1. The checks run on that version.
+2. Its built site is saved under Releases, next to every older version.
+3. It goes online, and the live site is checked.
+4. The release is marked "Latest", which always means the version that is online. If the live check fails, the previous version is put back.
+
+**Go back to an older version:** run the same workflow with the older version, such as `v1.1.0`. It puts the saved copy back online without rebuilding it.
+
+**Save without releasing:** tick "Only save a copy" to keep a version under Releases without putting it online.
+
+**Take the site down:** open Settings → Pages → the "…" menu → Unpublish site. Ask people to export a backup first.
